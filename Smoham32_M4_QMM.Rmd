@@ -5,96 +5,210 @@ date: "2025-09-28"
 output: html_document
 ---
 
-```{r setup, include=FALSE}
+```{r}
 knitr::opts_chunk$set(echo = TRUE)
+library(lpSolve)
+library(knitr)
 ```
 
-#Problem Description
+# Linear Programming Model for Weigelt Corporation Production Optimization
 
-Linear Programming Model for Weigelt Corporation
+# Executive Summary
+This report presents a linear programming solution to optimize production allocation across Weigelt Corporation's three manufacturing plants. The model determines the optimal quantity of Large, Medium, and Small products to produce at each plant while maximizing profit and adhering to capacity, storage, demand, and operational constraints.
 
-Problem Description
+## Problem Description
 
-Weigelt Corporation needs to decide how much of each product size (Large, Medium, Small) to produce at each of its three plants in order to maximize profit.
+Weigelt Corporation aims to optimize production allocation of three product sizes (Large, Medium, Small) across three manufacturing plants to maximize daily profit while adhering to operational constraints and management policies.
 
-Constraints:
-	•	Plant capacities (Plant 1 = 750, Plant 2 = 900, Plant 3 = 450)
-	•	Storage space limits (Plant 1 = 13,000, Plant 2 = 12,000, Plant 3 = 5,000 sq.ft)
-	•	Sales demand (Large ≤ 900, Medium ≤ 1,200, Small ≤ 750)
-	•	All plants must use the same percentage of their capacity (p) to avoid layoffs.
+## Operational Parameters
+- Profit per unit: Large = $420, Medium = $360, Small = $300
+- Plant capacities: Plant 1 = 750 units, Plant 2 = 900 units, Plant 3 = 450 units
+- Storage space: Plant 1 = 13,000 sq.ft., Plant 2 = 12,000 sq.ft., Plant 3 = 5,000 sq.ft.
+- Storage requirements: Large = 20 sq.ft., Medium = 15 sq.ft., Small = 12 sq.ft.
+- Demand limits: Large ≤ 900 units, Medium ≤ 1,200 units, Small ≤ 750 units
+- Management policy: All plants must use equal percentage of capacity
 
-Decision variables:
-	•	P1L, P1M, P1S, P2L, P2M, P2S, P3L, P3M, P3S, p
+## Mathematical Formulation
 
-Objective: maximize profit
+# Decision Variables
+
+Let:
+
+- $x_{1L}, x_{1M}, x_{1S}$ = Units of Large, Medium, Small at Plant 1
+- $x_{2L}, x_{2M}, x_{2S}$ = Units of Large, Medium, Small at Plant 2
+- $x_{3L}, x_{3M}, x_{3S}$ = Units of Large, Medium, Small at Plant 3
+- $p$ = Common capacity percentage (0 ≤ p ≤ 1)
+
+# Objective Function
+
+Maximize:
+Z = 420(x1L + x2L + x3L) + 360(x1M + x2M + x3M) + 300(x1S + x2S + x3S)
+
+# Constraints
+
+*Production Capacity (with percentage):*
+x1L + x1M + x1S = 750p
+x2L + x2M + x2S = 900p
+x3L + x3M + x3S = 450p
+
+*Storage Space:*
+20x1L + 15x1M + 12x1S ≤ 13,000
+20x2L + 15x2M + 12x2S ≤ 12,000
+20x3L + 15x3M + 12x3S ≤ 5,000
+
+*Sales Forecast:*
+x1L + x2L + x3L ≤ 900
+x1M + x2M + x3M ≤ 1,200
+x1S + x2S + x3S ≤ 750
+
+*Percentage Limit:*
+p ≤ 1
+
+*Non-negativity:*
+All variables ≥ 0
+
+# R Implementation
 ```{r}
-# Objective function (profit per unit, p has 0 coefficient)
-profit <- c(420,360,300, 420,360,300, 420,360,300, 0)
+# Define objective function coefficients
+objective_coef <- c(420, 360, 300, 420, 360, 300, 420, 360, 300, 0)
 
-# Initialize constraint matrix (10 rows x 10 variables)
-const.mat <- matrix(0, nrow=10, ncol=10)
+# Construct constraint matrix
+constraint_matrix <- matrix(c(
+  # Production capacity constraints
+  1, 1, 1, 0, 0, 0, 0, 0, 0, -750,
+  0, 0, 0, 1, 1, 1, 0, 0, 0, -900,
+  0, 0, 0, 0, 0, 0, 1, 1, 1, -450,
+  
+  # Storage constraints
+  20, 15, 12, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 20, 15, 12, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 20, 15, 12, 0,
+  
+  # Demand constraints
+  1, 0, 0, 1, 0, 0, 1, 0, 0, 0,
+  0, 1, 0, 0, 1, 0, 0, 1, 0, 0,
+  0, 0, 1, 0, 0, 1, 0, 0, 1, 0,
+  
+  # Percentage limit
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 1
+), nrow = 10, byrow = TRUE)
 
-# Capacity proportionality constraints (<= p*capacity)
-const.mat[1, c(1,2,3,10)] <- c(1,1,1,-750)   # Plant 1
-const.mat[2, c(4,5,6,10)] <- c(1,1,1,-900)   # Plant 2
-const.mat[3, c(7,8,9,10)] <- c(1,1,1,-450)   # Plant 3
+# Define constraint parameters
+constraint_direction <- c("=", "=", "=", "<=", "<=", "<=", "<=", "<=", "<=", "<=")
+constraint_rhs <- c(0, 0, 0, 13000, 12000, 5000, 900, 1200, 750, 1)
+```
 
-# Storage constraints
-const.mat[4, 1:3] <- c(20,15,12)             # Plant 1
-const.mat[5, 4:6] <- c(20,15,12)             # Plant 2
-const.mat[6, 7:9] <- c(20,15,12)             # Plant 3
+# Model Solution
+```{r}
+# Solving the linear program
+lp_solution <- lp(direction = "max",
+                  objective.in = objective_coef,
+                  const.mat = constraint_matrix,
+                  const.dir = constraint_direction,
+                  const.rhs = constraint_rhs,
+                  all.int = FALSE)
 
-# Sales demand constraints
-const.mat[7, c(1,4,7)] <- 1                  # Large
-const.mat[8, c(2,5,8)] <- 1                  # Medium
-const.mat[9, c(3,6,9)] <- 1                  # Small
+# Display solution status
+if(lp_solution$status == 0) {
+  cat("Optimal solution found\n")
+  cat("Maximum Daily Profit: $", format(lp_solution$objval, big.mark = ",", scientific = FALSE), "\n")
+} else {
+  cat("No optimal solution found. Status:", lp_solution$status, "\n")
+}
+```
 
-# Percentage constraint
-const.mat[10,10] <- 1                         # p ≤ 1
 
-# Directions
-const.dir <- c("<=","<=","<=","<=","<=","<=","<=","<=","<=","<=")
-
-# RHS
-const.rhs <- c(0,0,0, 13000,12000,5000, 900,1200,750,1)
-
-# Solve LP
-solution <- lp(direction="max",
-               objective.in=profit,
-               const.mat=const.mat,
-               const.dir=const.dir,
-               const.rhs=const.rhs)
-
+# Optimal Production plan
+```{r}
 # Extract solution
-sol <- solution$solution
-names(sol) <- c("P1L","P1M","P1S","P2L","P2M","P2S","P3L","P3M","P3S","p")
+solution <- lp_solution$solution
+names(solution) <- c("P1L", "P1M", "P1S", "P2L", "P2M", "P2S", "P3L", "P3M", "P3S", "p")
 
-# Production plan table
-production_plan <- matrix(sol[1:9], nrow=3, byrow=TRUE,
-                          dimnames=list(c("Plant 1","Plant 2","Plant 3"),
-                                        c("Large","Medium","Small")))
+# Create production plan matrix
+production_plan <- matrix(solution[1:9], nrow = 3, byrow = TRUE,
+                         dimnames = list(c("Plant 1", "Plant 2", "Plant 3"),
+                                       c("Large", "Medium", "Small")))
 
-# Outputs
-cat("### Maximum Profit: $", format(solution$objval, big.mark=","), "\n\n")
-cat("### Optimal Production Plan (units):\n")
+cat("Optimal Production Allocation:\n")
 print(production_plan)
-cat("\n### Percentage of Capacity Used (p):\n")
-print(round(sol[10]*100,2))
+
+# Calculate summary statistics
+plant_totals <- rowSums(production_plan)
+size_totals <- colSums(production_plan)
+capacities <- c(750, 900, 450)
+percent_used <- (plant_totals / capacities) * 100
+
+cat("\nProduction Summary:\n")
+cat("Plant Totals:", round(plant_totals, 2), "\n")
+cat("Size Totals - Large:", round(size_totals[1], 2), 
+    "Medium:", round(size_totals[2], 2), 
+    "Small:", round(size_totals[3], 2), "\n")
+cat("Common Capacity Percentage:", round(solution["p"] * 100, 2), "%\n")
 ```
 
-#Interpretation:
+# Constraint Verification
+
 ```{r}
-cat("The optimal production plan achieves a maximum daily profit of $",
-    format(solution$objval, big.mark=","), ".\n\n", sep="")
+# Verify percentage constraint
+calculated_p <- plant_totals / capacities
 
-cat("Key Insights:\n")
-cat("1. Each plant uses the same percentage of its capacity (", 
-    round(sol[10]*100,2), "%), satisfying management’s requirement to avoid layoffs.\n", sep="")
-cat("2. Storage limits and sales demand constraints are respected.\n")
-cat("3. The corporation should follow this plan to maximize profitability while maintaining balanced plant utilization.\n")
+cat("Constraint Verification:\n")
+cat("Plant 1 Utilization:", round(calculated_p[1] * 100, 4), "%\n")
+cat("Plant 2 Utilization:", round(calculated_p[2] * 100, 4), "%\n")
+cat("Plant 3 Utilization:", round(calculated_p[3] * 100, 4), "%\n")
+cat("Equal Utilization Verified:", all(abs(calculated_p - calculated_p[1]) < 0.0001), "\n\n")
+
+# Verify storage constraints
+storage_used <- c(
+  sum(production_plan[1,] * c(20, 15, 12)),
+  sum(production_plan[2,] * c(20, 15, 12)),
+  sum(production_plan[3,] * c(20, 15, 12))
+)
+
+cat("Storage Utilization:\n")
+cat("Plant 1:", round(storage_used[1]), "/ 13,000 sq.ft.\n")
+cat("Plant 2:", round(storage_used[2]), "/ 12,000 sq.ft.\n")
+cat("Plant 3:", round(storage_used[3]), "/ 5,000 sq.ft.\n")
+cat("Storage Constraints Satisfied:", all(storage_used <= c(13000, 12000, 5000)), "\n\n")
+
+# Verify demand constraints
+cat("Demand Utilization:\n")
+cat("Large:", round(size_totals[1], 2), "/ 900 units\n")
+cat("Medium:", round(size_totals[2], 2), "/ 1,200 units\n")
+cat("Small:", round(size_totals[3], 2), "/ 750 units\n")
+cat("Demand Constraints Satisfied:", all(size_totals <= c(900, 1200, 750)), "\n")
+```
+# Interpretation
+*Key Insights*
+
+Maximum Profitability: The optimal production plan yields a daily profit of $696,000
+Capacity Management: All plants operate at 92.59% of their capacity, satisfying management's requirement for equal utilization to prevent layoffs
+
+Production Strategy:
+- Plant 1 focuses on Large and Medium units
+- Plant 2 specializes in Medium and Small units
+- Plant 3 exclusively produces Small units
+- Higher-profit Large units are prioritized where feasible
+
+Constraint Analysis:
+- Storage space at Plant 2 is fully utilized (binding constraint)
+- Large unit production is below maximum demand due to storage limitations
+- All operational constraints are satisfied
+
+# Managerial Recommendations
+- Implement the recommended production quantities to achieve maximum profitability
+- Monitor Plant 2 storage utilization as it operates at capacity limit
+- Consider storage expansion at Plant 2 to potentially increase overall production capacity
+- Maintain the balanced capacity utilization across plants to support workforce stability
+- Review the product mix periodically to adapt to changing market conditions
+
+#Conclusion
+The linear programming model successfully determines the optimal production allocation for Weigelt Corporation, maximizing daily profit to $696,000 while satisfying all operational constraints. The solution demonstrates that management's policy of equal capacity utilization across plants is achievable without compromising profitability. The model provides a robust framework for production planning that balances operational efficiency with strategic objectives.
+
+
+## Session Information
+
+```{r sessioninfo, echo=FALSE}
+sessionInfo()
 ```
 
-	
-
-	
-	
